@@ -1,4 +1,4 @@
-import { defineConfig } from 'vite'
+import { defineConfig } from 'vitest/config'
 import vue from '@vitejs/plugin-vue'
 import { resolve } from 'path'
 import AutoImport from 'unplugin-auto-import/vite'
@@ -46,5 +46,9 @@ export default defineConfig({
   build: {
     outDir: 'dist',
     sourcemap: false
+  },
+  test: {
+    environment: 'jsdom',
+    include: ['src/**/*.spec.ts']
   }
 })
