@@ -12,6 +12,9 @@ export interface InvoiceItem {
   invoiceDate?: string
   invoiceType: string
   status: string
+  rejectReason?: string
+  reviewedBy?: string
+  reviewedAt?: string
   createdAt: string
 }
 
@@ -38,6 +41,9 @@ export function getInvoiceList(params: {
   invoiceNo?: string
   status?: string
   supplierId?: number
+  invoiceType?: string
+  sortField?: string
+  sortOrder?: string
 }): Promise<InvoicePageResult> {
   return request.get('/api/invoices', { params })
 }
@@ -50,8 +56,10 @@ export function createInvoice(data: CreateInvoiceParams): Promise<InvoiceItem> {
   return request.post('/api/invoices', data)
 }
 
-export function updateInvoiceStatus(id: number, status: string): Promise<void> {
-  return request.put(`/api/invoices/${id}/status`, null, { params: { status } })
+export function updateInvoiceStatus(id: number, status: string, rejectReason?: string): Promise<void> {
+  const params: Record<string, string> = { status }
+  if (rejectReason) params.rejectReason = rejectReason
+  return request.put(`/api/invoices/${id}/status`, null, { params })
 }
 
 export function deleteInvoice(id: number): Promise<void> {

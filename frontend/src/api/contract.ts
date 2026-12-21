@@ -38,6 +38,9 @@ export function getContractList(params: {
   contractNo?: string
   contractName?: string
   supplierId?: number
+  status?: number
+  sortField?: string
+  sortOrder?: string
 }): Promise<ContractPageResult> {
   return request.get('/api/contracts', { params })
 }
@@ -67,6 +70,29 @@ export function createContract(data: {
     }
   })
   return request.post('/api/contracts/with-file', formData)
+}
+
+export function updateContract(id: number, data: {
+  contractNo: string
+  contractName: string
+  supplierId: number
+  contractAmount: number
+  singlePaymentLimit?: number
+  signDate?: string
+  expiryDate?: string
+  file?: File
+}): Promise<ContractItem> {
+  const formData = new FormData()
+  Object.entries(data).forEach(([key, value]) => {
+    if (value !== undefined && value !== null) {
+      if (key === 'file') {
+        formData.append(key, value as File)
+      } else {
+        formData.append(key, String(value))
+      }
+    }
+  })
+  return request.put(`/api/contracts/${id}`, formData)
 }
 
 export function deleteContract(id: number): Promise<void> {
