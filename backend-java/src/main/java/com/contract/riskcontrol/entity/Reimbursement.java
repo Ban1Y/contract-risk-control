@@ -46,6 +46,10 @@ public class Reimbursement implements Serializable {
     @TableField("approved_at")
     private LocalDateTime approvedAt;
 
+    /** 关联发票号码，列表查询时填充，不落库 */
+    @TableField(exist = false)
+    private String invoiceNo;
+
     @TableField(value = "created_at", fill = FieldFill.INSERT)
     private LocalDateTime createdAt;
 
