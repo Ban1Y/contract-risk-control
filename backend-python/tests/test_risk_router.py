@@ -49,7 +49,8 @@ class TestRiskReviewEndpoint:
             "invoice_no": "INV-2024-001",
             "invoice_amount": "45000.00",
             "supplier_id": 1,
-            "contract_id": 1
+            "contract_id": 1,
+            "contract_limit": "50000.00"
         }
         
         response = client.post("/api/v1/review", json=request_body)
@@ -98,7 +99,8 @@ class TestRiskReviewEndpoint:
             "invoice_no": "INV-2024-002",
             "invoice_amount": "10000.00",
             "supplier_id": 2,
-            "contract_id": 2
+            "contract_id": 2,
+            "contract_limit": "50000.00"
         }
         
         response = client.post("/api/v1/review", json=request_body)
@@ -112,7 +114,8 @@ class TestRiskReviewEndpoint:
             "invoice_no": "INV-2024-003",
             "invoice_amount": "56000.00",
             "supplier_id": 3,
-            "contract_id": 3
+            "contract_id": 3,
+            "contract_limit": "50000.00"
         }
         
         response = client.post("/api/v1/review", json=request_body)
@@ -121,6 +124,24 @@ class TestRiskReviewEndpoint:
         data = response.json()["data"]
         assert data["is_match"] is False
         assert data["risk_level"] == "高风险"
+
+    def test_review_endpoint_missing_limit_requires_manual_review(self, client):
+        request_body = {
+            "invoice_id": 4,
+            "invoice_no": "INV-2024-004",
+            "invoice_amount": "30000.00",
+            "supplier_id": 4,
+            "contract_id": 4
+        }
+
+        response = client.post("/api/v1/review", json=request_body)
+
+        assert response.status_code == 200
+        data = response.json()["data"]
+        assert data["analysis_mode"] == "MISSING_CONTRACT_LIMIT"
+        assert data["risk_level"] == "中风险"
+        assert data["contract_limit"] is None
+        assert data["risks"][0]["type"] == "合同限额缺失"
 
     def test_parse_pdf_endpoint_success(self, client):
         pdf_path = create_test_pdf()

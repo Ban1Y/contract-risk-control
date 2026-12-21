@@ -1,5 +1,5 @@
 from decimal import Decimal
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 import pytest
 from fastapi.testclient import TestClient
@@ -18,7 +18,7 @@ class TestRiskReviewWithMockedLLM:
     @patch("app.services.risk_analysis_service.rag_service")
     @patch("app.services.risk_analysis_service.llm_service")
     def test_review_with_mocked_llm_low_risk(self, mock_llm, mock_rag, client):
-        mock_rag.index_contract.return_value = 5
+        mock_rag.index_contract_async = AsyncMock(return_value=5)
         mock_rag.build_context_for_llm.return_value = (
             "[条款 1] (约第3页附近)\n单次付款上限为50000元。\n"
             "[条款 2] (约第5页附近)\n累计付款不超过合同总金额。"
@@ -56,14 +56,16 @@ class TestRiskReviewWithMockedLLM:
         assert "未发现异常" in data["risk_description"]
         assert data["contract_reference"] == "第3页第2条"
 
-        mock_rag.index_contract.assert_called_once_with(1, "http://localhost:9000/contracts/test.pdf")
+        mock_rag.index_contract_async.assert_called_once_with(
+            1, "http://localhost:9000/contracts/test.pdf", None
+        )
         mock_rag.build_context_for_llm.assert_called_once()
         mock_llm.analyze_risk.assert_called_once()
 
     @patch("app.services.risk_analysis_service.rag_service")
     @patch("app.services.risk_analysis_service.llm_service")
     def test_review_with_mocked_llm_high_risk(self, mock_llm, mock_rag, client):
-        mock_rag.index_contract.return_value = 3
+        mock_rag.index_contract_async = AsyncMock(return_value=3)
         mock_rag.build_context_for_llm.return_value = (
             "[条款 1] (约第4页附近)\n单次付款上限为50000元。"
         )
@@ -100,7 +102,7 @@ class TestRiskReviewWithMockedLLM:
 
     @patch("app.services.risk_analysis_service.rag_service")
     def test_review_rag_failure_fallback(self, mock_rag, client):
-        mock_rag.index_contract.side_effect = Exception("ChromaDB connection failed")
+        mock_rag.index_contract_async = AsyncMock(side_effect=Exception("ChromaDB connection failed"))
 
         request_body = {
             "invoice_id": 3,
@@ -109,6 +111,7 @@ class TestRiskReviewWithMockedLLM:
             "supplier_id": 1,
             "contract_id": 3,
             "contract_url": "http://localhost:9000/contracts/fail.pdf",
+            "contract_limit": "50000.00",
         }
 
         response = client.post("/api/v1/review", json=request_body)
@@ -124,7 +127,7 @@ class TestRiskReviewWithMockedLLM:
     @patch("app.services.risk_analysis_service.rag_service")
     @patch("app.services.risk_analysis_service.llm_service")
     def test_review_llm_failure_fallback(self, mock_llm, mock_rag, client):
-        mock_rag.index_contract.return_value = 5
+        mock_rag.index_contract_async = AsyncMock(return_value=5)
         mock_rag.build_context_for_llm.return_value = (
             "[条款 1] (约第3页附近)\n单次付款上限为50000元。"
         )
@@ -137,6 +140,7 @@ class TestRiskReviewWithMockedLLM:
             "supplier_id": 1,
             "contract_id": 4,
             "contract_url": "http://localhost:9000/contracts/timeout.pdf",
+            "contract_limit": "50000.00",
         }
 
         response = client.post("/api/v1/review", json=request_body)
