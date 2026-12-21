@@ -3,7 +3,10 @@ import logging
 import time
 from typing import Dict, List, Optional
 
+import httpx
 import pdfplumber
+
+from app.config import settings
 
 logger = logging.getLogger(__name__)
 
@@ -16,12 +19,14 @@ class PdfParseResult:
         tables: List[List[Dict[str, Optional[str]]]],
         file_name: str,
         file_size: int,
+        pages: Optional[List[str]] = None,
     ):
         self.full_text = full_text
         self.page_count = page_count
         self.tables = tables
         self.file_name = file_name
         self.file_size = file_size
+        self.pages = pages or []
 
     def to_dict(self) -> dict:
         return {
@@ -41,20 +46,24 @@ def extract_text_from_pdf_bytes(file_bytes: bytes, file_name: str = "") -> PdfPa
 
     file_size = len(file_bytes)
     full_text_parts: List[str] = []
+    page_texts: List[str] = []
     all_tables: List[List[Dict[str, Optional[str]]]] = []
+    page_count = 0
 
     try:
         with pdfplumber.open(io.BytesIO(file_bytes)) as pdf:
             page_count = len(pdf.pages)
 
             for page in pdf.pages:
+                page_text = ""
                 try:
-                    page_text = page.extract_text()
-                    if page_text:
-                        full_text_parts.append(page_text)
+                    extracted = page.extract_text()
+                    if extracted:
+                        page_text = extracted
+                        full_text_parts.append(extracted)
                 except Exception as e:
                     logger.warning("[PDF] 单页解析异常，跳过: %s", e)
-                    continue
+                page_texts.append(page_text)
 
                 try:
                     page_tables = page.extract_tables()
@@ -83,26 +92,53 @@ def extract_text_from_pdf_bytes(file_bytes: bytes, file_name: str = "") -> PdfPa
     elapsed = (time.perf_counter() - t0) * 1000
     logger.info(
         "[PDF] 解析完成 | file=%s pages=%d text_len=%d tables=%d elapsed=%.1fms",
-        file_name, len(full_text_parts), len(full_text), len(all_tables), elapsed,
+        file_name, page_count, len(full_text), len(all_tables), elapsed,
     )
 
     return PdfParseResult(
         full_text=full_text,
-        page_count=len(full_text_parts),
+        page_count=page_count,
         tables=all_tables,
         file_name=file_name,
         file_size=file_size,
+        pages=page_texts,
     )
+
+
+async def download_pdf_bytes_async(pdf_url: str) -> bytes:
+    """使用 httpx.AsyncClient 异步下载合同 PDF，避免阻塞事件循环。"""
+    t0 = time.perf_counter()
+    logger.info("[PDF] 开始异步下载 | url=%s", pdf_url)
+
+    try:
+        async with httpx.AsyncClient(
+            timeout=settings.PDF_DOWNLOAD_TIMEOUT, follow_redirects=True
+        ) as client:
+            response = await client.get(pdf_url)
+            response.raise_for_status()
+    except httpx.TimeoutException as e:
+        logger.error("[PDF] 下载超时: url=%s", pdf_url)
+        raise ValueError(f"PDF下载超时: {pdf_url}") from e
+    except httpx.HTTPStatusError as e:
+        logger.error("[PDF] 下载失败: url=%s status=%d", pdf_url, e.response.status_code)
+        raise ValueError(f"PDF下载失败(HTTP {e.response.status_code}): {pdf_url}") from e
+    except Exception as e:
+        logger.error("[PDF] 下载异常: url=%s error=%s", pdf_url, e)
+        raise ValueError(f"PDF下载异常: {pdf_url}") from e
+
+    logger.info(
+        "[PDF] 异步下载完成 | size=%d elapsed=%.1fms",
+        len(response.content), (time.perf_counter() - t0) * 1000,
+    )
+    return response.content
 
 
 def extract_text_from_pdf_url(pdf_url: str) -> PdfParseResult:
     t0 = time.perf_counter()
     logger.info("[PDF] 开始下载 | url=%s", pdf_url)
 
-    import httpx
-
     try:
-        response = httpx.get(pdf_url, timeout=30)
+        response = httpx.get(pdf_url, timeout=settings.PDF_DOWNLOAD_TIMEOUT, follow_redirects=True)
         response.raise_for_status()
     except httpx.TimeoutException as e:
         logger.error("[PDF] 下载超时: url=%s", pdf_url)
