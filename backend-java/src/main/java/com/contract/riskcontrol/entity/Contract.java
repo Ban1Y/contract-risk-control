@@ -47,6 +47,10 @@ public class Contract implements Serializable {
     @TableField(exist = false)
     private String presignedFileUrl;
 
+    /** 供应商名称，列表查询时联查填充，不落库 */
+    @TableField(exist = false)
+    private String supplierName;
+
     @TableField("status")
     private Integer status;
 

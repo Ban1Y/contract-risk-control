@@ -14,6 +14,7 @@ import jakarta.validation.Valid;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.BeanUtils;
 import org.springframework.http.MediaType;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.multipart.MultipartFile;
 
@@ -85,6 +86,7 @@ public class ContractController {
     }
 
     @Operation(summary = "创建合同", description = "创建新合同，可上传PDF文件")
+    @PreAuthorize("hasAnyRole('ADMIN', 'FINANCE')")
     @PostMapping(consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     public Result<Contract> create(
             @Valid @RequestPart("contract") ContractCreateRequest request,
@@ -99,6 +101,7 @@ public class ContractController {
     }
 
     @Operation(summary = "创建合同（带文件上传）", description = "通过表单创建合同并上传PDF文件")
+    @PreAuthorize("hasAnyRole('ADMIN', 'FINANCE')")
     @PostMapping(value = "/with-file", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     public Result<Contract> createWithFile(
             @Parameter(description = "合同编号") @RequestParam String contractNo,
@@ -140,16 +143,21 @@ public class ContractController {
         return Result.success(contract);
     }
 
-    @Operation(summary = "分页查询合同列表", description = "支持按合同编号、名称、供应商筛选")
+    @Operation(summary = "分页查询合同列表", description = "支持按合同编号、名称、供应商、状态筛选，并支持白名单字段排序")
     @GetMapping
     public Result<Page<Contract>> pageList(
             @Parameter(description = "页码") @RequestParam(defaultValue = "1") int pageNum,
             @Parameter(description = "每页数量") @RequestParam(defaultValue = "10") int pageSize,
             @Parameter(description = "合同编号") @RequestParam(required = false) String contractNo,
             @Parameter(description = "合同名称") @RequestParam(required = false) String contractName,
-            @Parameter(description = "供应商ID") @RequestParam(required = false) Long supplierId) {
+            @Parameter(description = "供应商ID") @RequestParam(required = false) Long supplierId,
+            @Parameter(description = "状态: 1-生效, 0-失效") @RequestParam(required = false) Integer status,
+            @Parameter(description = "排序字段白名单: contractNo/contractAmount/signDate/expiryDate/createdAt")
+            @RequestParam(required = false) String sortField,
+            @Parameter(description = "排序方向: asc/desc") @RequestParam(required = false) String sortOrder) {
         
-        Page<Contract> page = contractService.pageList(pageNum, pageSize, contractNo, contractName, supplierId);
+        Page<Contract> page = contractService.pageList(
+                pageNum, pageSize, contractNo, contractName, supplierId, status, sortField, sortOrder);
         fillPresignedUrl(page);
         return Result.success(page);
     }
@@ -178,7 +186,23 @@ public class ContractController {
         return Result.success(list);
     }
 
+    @Operation(summary = "更新合同", description = "编辑合同信息，可选替换合同PDF文件")
+    @PreAuthorize("hasAnyRole('ADMIN', 'FINANCE')")
+    @PutMapping(value = "/{id}", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    public Result<Contract> update(
+            @PathVariable Long id,
+            @Valid @RequestPart("contract") ContractCreateRequest request,
+            @Parameter(description = "合同PDF文件", schema = @Schema(type = "string", format = "binary"))
+            @RequestPart(value = "file", required = false) MultipartFile file) {
+
+        Contract contract = new Contract();
+        BeanUtils.copyProperties(request, contract);
+        Contract updated = contractService.updateContractWithFile(id, contract, file);
+        return Result.success(updated);
+    }
+
     @Operation(summary = "更新合同状态", description = "启用或禁用合同")
+    @PreAuthorize("hasAnyRole('ADMIN', 'FINANCE')")
     @PutMapping("/{id}/status")
     public Result<Void> updateStatus(
             @PathVariable Long id,
@@ -192,9 +216,10 @@ public class ContractController {
     }
 
     @Operation(summary = "删除合同", description = "逻辑删除合同")
+    @PreAuthorize("hasAnyRole('ADMIN', 'FINANCE')")
     @DeleteMapping("/{id}")
     public Result<Void> delete(@PathVariable Long id) {
-        boolean success = contractService.removeById(id);
+        boolean success = contractService.deleteContract(id);
         if (success) {
             return Result.success();
         }
