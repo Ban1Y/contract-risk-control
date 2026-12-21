@@ -14,6 +14,11 @@ public interface FileStorageService {
 
     String getFileUrl(String bucketName, String objectName);
 
+    /**
+     * 生成指定有效期的预签名 URL，供内部服务间调用时使用短签名。
+     */
+    String getFileUrl(String bucketName, String objectName, int expirySeconds);
+
     boolean bucketExists(String bucketName);
 
     void createBucket(String bucketName);

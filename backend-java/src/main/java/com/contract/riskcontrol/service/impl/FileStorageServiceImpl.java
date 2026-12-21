@@ -96,15 +96,27 @@ public class FileStorageServiceImpl implements FileStorageService {
 
     @Override
     public String getFileUrl(String bucketName, String objectName) {
+        return getFileUrl(bucketName, objectName, 24 * 60 * 60);
+    }
+
+    @Override
+    public String getFileUrl(String bucketName, String objectName, int expirySeconds) {
         try {
             String presignedUrl = minioClient.getPresignedObjectUrl(
                     GetPresignedObjectUrlArgs.builder()
                             .method(Method.GET)
                             .bucket(bucketName)
                             .object(objectName)
-                            .expiry(24 * 60 * 60)
+                            .expiry(expirySeconds)
                             .build()
             );
+            String publicEndpoint = minioConfig.getPublicEndpoint();
+            if (publicEndpoint != null && !publicEndpoint.isBlank()
+                    && presignedUrl.startsWith(minioConfig.getEndpoint())) {
+                // 容器内网地址替换为浏览器可访问地址；签名校验依赖 Nginx 透传原始 Host
+                presignedUrl = publicEndpoint.replaceAll("/+$", "")
+                        + presignedUrl.substring(minioConfig.getEndpoint().length());
+            }
             log.info("生成预签名URL成功: bucket={}, object={}, url={}", 
                     bucketName, objectName, presignedUrl.substring(0, Math.min(100, presignedUrl.length())) + "...");
             return presignedUrl;
