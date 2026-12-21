@@ -18,7 +18,7 @@ router = APIRouter(prefix="/api/v1", tags=["风控审查"])
 )
 async def review_risk(request: RiskReviewRequest) -> ApiResponse[RiskReviewResult]:
     try:
-        result = risk_analysis_service.analyze(request)
+        result = await risk_analysis_service.analyze(request)
         return ApiResponse.success(result)
     except ValueError as e:
         return ApiResponse.error(str(e), code=400)
