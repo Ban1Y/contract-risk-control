@@ -44,6 +44,19 @@ public class Invoice implements Serializable {
     @TableField("status")
     private String status;
 
+    /** 供应商名称，列表查询时联查填充，不落库 */
+    @TableField(exist = false)
+    private String supplierName;
+
+    @TableField("reject_reason")
+    private String rejectReason;
+
+    @TableField("reviewed_by")
+    private String reviewedBy;
+
+    @TableField("reviewed_at")
+    private LocalDateTime reviewedAt;
+
     @TableField(value = "created_at", fill = FieldFill.INSERT)
     private LocalDateTime createdAt;
 

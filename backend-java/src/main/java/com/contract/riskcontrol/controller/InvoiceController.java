@@ -10,6 +10,7 @@ import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import org.springframework.beans.BeanUtils;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
@@ -49,16 +50,21 @@ public class InvoiceController {
         return Result.success(invoice);
     }
 
-    @Operation(summary = "分页查询发票列表", description = "支持按发票号、状态、供应商筛选")
+    @Operation(summary = "分页查询发票列表", description = "支持按发票号、状态、类型、供应商筛选，并支持白名单字段排序")
     @GetMapping
     public Result<Page<Invoice>> pageList(
             @Parameter(description = "页码") @RequestParam(defaultValue = "1") int pageNum,
             @Parameter(description = "每页数量") @RequestParam(defaultValue = "10") int pageSize,
             @Parameter(description = "发票号") @RequestParam(required = false) String invoiceNo,
             @Parameter(description = "状态") @RequestParam(required = false) String status,
-            @Parameter(description = "供应商ID") @RequestParam(required = false) Long supplierId) {
+            @Parameter(description = "供应商ID") @RequestParam(required = false) Long supplierId,
+            @Parameter(description = "发票类型") @RequestParam(required = false) String invoiceType,
+            @Parameter(description = "排序字段白名单: invoiceNo/amount/totalAmount/status/createdAt")
+            @RequestParam(required = false) String sortField,
+            @Parameter(description = "排序方向: asc/desc") @RequestParam(required = false) String sortOrder) {
         
-        Page<Invoice> page = invoiceService.pageList(pageNum, pageSize, invoiceNo, status, supplierId);
+        Page<Invoice> page = invoiceService.pageList(
+                pageNum, pageSize, invoiceNo, status, supplierId, invoiceType, sortField, sortOrder);
         return Result.success(page);
     }
 
@@ -76,13 +82,17 @@ public class InvoiceController {
         return Result.success(list);
     }
 
-    @Operation(summary = "更新发票状态", description = "修改发票审核状态")
+    @Operation(summary = "更新发票状态", description = "审核通过或拒绝；拒绝时必须填写原因")
+    @PreAuthorize("hasAnyRole('ADMIN', 'FINANCE')")
     @PutMapping("/{id}/status")
     public Result<Void> updateStatus(
             @PathVariable Long id,
-            @Parameter(description = "状态: PENDING/APPROVED/REJECTED") @RequestParam String status) {
-        
-        boolean success = invoiceService.updateStatus(id, status);
+            @Parameter(description = "状态: PENDING/APPROVED/REJECTED") @RequestParam String status,
+            @Parameter(description = "拒绝原因，拒绝时必填") @RequestParam(required = false) String rejectReason,
+            org.springframework.security.core.Authentication authentication) {
+
+        String reviewer = authentication != null ? authentication.getName() : null;
+        boolean success = invoiceService.reviewInvoice(id, status, rejectReason, reviewer);
         if (success) {
             return Result.success();
         }
@@ -90,6 +100,7 @@ public class InvoiceController {
     }
 
     @Operation(summary = "删除发票", description = "逻辑删除发票")
+    @PreAuthorize("hasAnyRole('ADMIN', 'FINANCE')")
     @DeleteMapping("/{id}")
     public Result<Void> delete(@PathVariable Long id) {
         boolean success = invoiceService.removeById(id);
