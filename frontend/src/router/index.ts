@@ -33,10 +33,28 @@ const routes: RouteRecordRaw[] = [
         meta: { requiresAuth: true, title: '合同管理' }
       },
       {
+        path: 'suppliers',
+        name: 'Suppliers',
+        component: () => import('@/views/supplier-management.vue'),
+        meta: { requiresAuth: true, title: '供应商管理' }
+      },
+      {
+        path: 'reimbursements',
+        name: 'Reimbursements',
+        component: () => import('@/views/reimbursement-management.vue'),
+        meta: { requiresAuth: true, title: '报销管理' }
+      },
+      {
         path: 'risk-analysis',
         name: 'RiskAnalysis',
         component: () => import('@/views/RiskAnalysis.vue'),
         meta: { requiresAuth: true, title: '风控分析' }
+      },
+      {
+        path: 'review-history',
+        name: 'ReviewHistory',
+        component: () => import('@/views/ReviewHistory.vue'),
+        meta: { requiresAuth: true, title: '审查历史' }
       }
     ]
   },

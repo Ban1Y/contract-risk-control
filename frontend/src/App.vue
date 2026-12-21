@@ -7,22 +7,19 @@
 
 <style>
 #app {
-  font-family: 'Microsoft YaHei', 'PingFang SC', sans-serif;
-  -webkit-font-smoothing: antialiased;
-  -moz-osx-font-smoothing: grayscale;
   height: 100vh;
   margin: 0;
   padding: 0;
-  background-color: var(--el-bg-color-page);
+  background-color: var(--canvas);
 }
 
 body {
   margin: 0;
   padding: 0;
-  background-color: var(--el-bg-color-page);
+  background-color: var(--canvas);
 }
 
 html {
-  background-color: var(--el-bg-color-page);
+  background-color: var(--canvas);
 }
 </style>

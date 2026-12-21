@@ -1,14 +1,29 @@
 import { defineStore } from 'pinia'
 import { ref, computed } from 'vue'
-import { loginApi } from '@/api/auth'
+import { loginApi, logoutApi } from '@/api/auth'
 import type { LoginParams, UserInfo } from '@/api/auth'
 
 export const useUserStore = defineStore('user', () => {
 
   const token = ref<string>(localStorage.getItem('token') || '')
-  const userInfo = ref<UserInfo | null>(null)
+  const userInfo = ref<UserInfo | null>(readUserInfo())
 
   const isAuthenticated = computed(() => !!token.value)
+  const role = computed(() => userInfo.value?.role || '')
+  // 财务/管理员：可维护发票、合同、供应商
+  const canManage = computed(() => ['ADMIN', 'FINANCE'].includes(role.value))
+  // 财务/管理员/法务：可发起风控审查
+  const canAnalyze = computed(() => ['ADMIN', 'FINANCE', 'LEGAL'].includes(role.value))
+
+  function readUserInfo(): UserInfo | null {
+    const saved = localStorage.getItem('userInfo')
+    if (!saved) return null
+    try {
+      return JSON.parse(saved) as UserInfo
+    } catch {
+      return null
+    }
+  }
 
   function getToken(): string {
     return token.value
@@ -28,6 +43,10 @@ export const useUserStore = defineStore('user', () => {
   }
 
   function logout() {
+    // 先通知服务端把令牌加入黑名单；失败也不阻塞本地登出
+    if (token.value) {
+      void logoutApi().catch(() => undefined)
+    }
     token.value = ''
     userInfo.value = null
     localStorage.removeItem('token')
@@ -53,6 +72,9 @@ export const useUserStore = defineStore('user', () => {
     token,
     userInfo,
     isAuthenticated,
+    role,
+    canManage,
+    canAnalyze,
     getToken,
     login,
     setUserInfo,
