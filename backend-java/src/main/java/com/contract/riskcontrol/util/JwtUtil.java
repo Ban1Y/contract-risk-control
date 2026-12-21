@@ -69,4 +69,8 @@ public class JwtUtil {
     public String getRoleFromToken(String token) {
         return parseToken(token).get("role", String.class);
     }
+
+    public Date getExpirationFromToken(String token) {
+        return parseToken(token).getExpiration();
+    }
 }

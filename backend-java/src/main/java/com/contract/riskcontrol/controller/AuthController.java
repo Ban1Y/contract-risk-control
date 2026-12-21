@@ -4,12 +4,14 @@ import com.contract.riskcontrol.dto.Result;
 import com.contract.riskcontrol.entity.User;
 import com.contract.riskcontrol.service.UserService;
 import com.contract.riskcontrol.util.JwtUtil;
+import com.contract.riskcontrol.util.TokenBlacklist;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import lombok.Data;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.web.bind.annotation.*;
 
+import java.util.Date;
 import java.util.Map;
 
 @Tag(name = "认证管理", description = "登录认证相关接口")
@@ -20,11 +22,14 @@ public class AuthController {
     private final UserService userService;
     private final JwtUtil jwtUtil;
     private final PasswordEncoder passwordEncoder;
+    private final TokenBlacklist tokenBlacklist;
 
-    public AuthController(UserService userService, JwtUtil jwtUtil, PasswordEncoder passwordEncoder) {
+    public AuthController(UserService userService, JwtUtil jwtUtil, PasswordEncoder passwordEncoder,
+                          TokenBlacklist tokenBlacklist) {
         this.userService = userService;
         this.jwtUtil = jwtUtil;
         this.passwordEncoder = passwordEncoder;
+        this.tokenBlacklist = tokenBlacklist;
     }
 
     @Operation(summary = "用户登录")
@@ -56,6 +61,21 @@ public class AuthController {
         );
 
         return Result.success(data);
+    }
+
+    @Operation(summary = "用户登出", description = "将当前令牌加入黑名单，过期前不可再次使用")
+    @PostMapping("/logout")
+    public Result<Void> logout(@RequestHeader(value = "Authorization", required = false) String authHeader) {
+        if (authHeader != null && authHeader.startsWith("Bearer ")) {
+            String token = authHeader.substring(7).trim();
+            try {
+                Date expiration = jwtUtil.getExpirationFromToken(token);
+                tokenBlacklist.revoke(token, expiration);
+            } catch (Exception ignored) {
+                // 令牌本身已失效时无需加入黑名单
+            }
+        }
+        return Result.success();
     }
 
     @Operation(summary = "获取当前用户信息")

@@ -33,6 +33,13 @@ public class GlobalExceptionHandler {
         return Result.error(400, ex.getMessage());
     }
 
+    @ExceptionHandler(org.springframework.security.access.AccessDeniedException.class)
+    @ResponseStatus(HttpStatus.FORBIDDEN)
+    public Result<Void> handleAccessDeniedException(org.springframework.security.access.AccessDeniedException ex) {
+        log.warn("权限不足: {}", ex.getMessage());
+        return Result.error(403, "当前角色无权执行该操作");
+    }
+
     @ExceptionHandler(RuntimeException.class)
     @ResponseStatus(HttpStatus.OK)
     public Result<Void> handleRuntimeException(RuntimeException ex) {

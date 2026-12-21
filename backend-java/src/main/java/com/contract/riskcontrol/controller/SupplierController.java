@@ -7,6 +7,7 @@ import com.contract.riskcontrol.service.SupplierService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.tags.Tag;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
@@ -52,6 +53,7 @@ public class SupplierController {
     }
 
     @Operation(summary = "创建供应商", description = "新增供应商信息")
+    @PreAuthorize("hasAnyRole('ADMIN', 'FINANCE')")
     @PostMapping
     public Result<Supplier> create(@RequestBody Supplier supplier) {
         if (supplierService.existsBySupplierName(supplier.getSupplierName())) {
@@ -63,6 +65,7 @@ public class SupplierController {
     }
 
     @Operation(summary = "更新供应商", description = "修改供应商信息")
+    @PreAuthorize("hasAnyRole('ADMIN', 'FINANCE')")
     @PutMapping("/{id}")
     public Result<Supplier> update(@PathVariable Long id, @RequestBody Supplier supplier) {
         Supplier existing = supplierService.getById(id);
@@ -75,6 +78,7 @@ public class SupplierController {
     }
 
     @Operation(summary = "更新供应商状态", description = "启用或禁用供应商")
+    @PreAuthorize("hasAnyRole('ADMIN', 'FINANCE')")
     @PutMapping("/{id}/status")
     public Result<Void> updateStatus(
             @PathVariable Long id,
@@ -88,6 +92,7 @@ public class SupplierController {
     }
 
     @Operation(summary = "删除供应商", description = "逻辑删除供应商")
+    @PreAuthorize("hasAnyRole('ADMIN', 'FINANCE')")
     @DeleteMapping("/{id}")
     public Result<Void> delete(@PathVariable Long id) {
         boolean success = supplierService.removeById(id);
