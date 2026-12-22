@@ -33,16 +33,16 @@
 | 首页概览 | ✅ | 待审发票、合同总数、高风险预警、本月通过数 + 最近动态 |
 | 供应商管理 | ✅ | 分页/模糊查询、启停、名称查重、逻辑删除、信用分 |
 | 合同管理 | ✅ | PDF 上传（三重校验 + MD5 查重）、预签名预览、编号唯一、有效期状态 |
-| 发票管理 | ✅ | 手工录入、价税合计服务端计算、审核流转（拒绝必填原因）、审核留痕 |
-| 报销管理 | ✅ | 关联发票、单号唯一、审批记录审批人与时间 |
+| 发票审核 | ✅ | 手工录入、价税合计服务端计算、审核流转（拒绝必填原因）、审核留痕 |
+| 报销管理 | ✅ | 关联发票、单号唯一、多级审批流（财务初审 → 管理员终审，按金额阈值触发） |
 | **风控分析** | ✅ | 发票 ↔ 合同交叉核验，结论落库，风险项带页码锚点 |
 | AI 条款溯源 | ✅ / 需配置 | RAG 检索 + LLM 结构化输出；未配置嵌入模型时自动降级为数值比对 |
 | 审查历史 / 操作审计 | ✅ | 风控记录分页联查；写操作审计（仅 ADMIN 可查） |
 | 全链路追踪 | ✅ | `X-Trace-Id` 贯通 Java → Python，慢请求告警 |
-| 发票 OCR | ❌ | 当前为手工录入，未实现 |
-| 用户注册 / 改密 / 角色分配 | ❌ | 仅有 login / logout / userinfo |
-| 多级审批流 | ❌ | 报销为单跳状态流转，无流程引擎 |
-| 报表导出 / 消息通知 | ❌ | 未实现 |
+| 发票 OCR | ✅ | 支持电子发票 PDF（文本层）与 PNG/JPG 图片，识别号码/日期/金额/税额/销售方并可一键回填新增表单；未配置 LLM 时使用正则 + 金额交叉校验 |
+| 用户注册 / 改密 / 角色分配 | ✅ | 自助注册（默认 USER）、登录态修改密码（改密后旧令牌失效）、管理员分配角色/启停账号/重置密码 |
+| 多级审批流 | ✅ | 报销单按金额自动生成审批任务：财务初审 →（金额 ≥ 阈值）管理员终审；逐级通过/拒绝、审批意见、进度时间线，任一环节拒绝即终止后续步骤 |
+| 报表导出 / 消息通知 | ✅ | 发票/合同/报销/风控记录 CSV 导出（UTF-8 BOM、公式注入防护）；站内通知覆盖审批待办、审批结果与高风险预警，顶部铃铛展示未读数 |
 
 ---
 
@@ -52,7 +52,7 @@
 flowchart LR
     B["浏览器"] --> FE["Vue 3 · 5173"]
     FE -->|"/api/**"| JV["Spring Boot · 8080"]
-    JV --> DB[("MySQL 8 · 3306<br/>7 张表")]
+    JV --> DB[("MySQL 8 · 3306<br/>9 张表")]
     JV --> MO[("MinIO · 9000<br/>contracts 桶")]
     JV -->|"WebClient · /api/v1/review"| PY["FastAPI · 8000"]
     PY --> CH[("ChromaDB 本地目录")]
@@ -184,6 +184,7 @@ docker compose -f docker-compose.full.yml up -d --build
 | `MINIO_PUBLIC_ENDPOINT` | 空 | 浏览器可达地址，容器部署必填 |
 | `CORS_ALLOWED_ORIGINS` | `http://localhost:5173,...` | 跨域白名单 |
 | `PYTHON_SERVICE_URL` | `http://localhost:8000` | AI 服务地址 |
+| `APPROVAL_ADMIN_THRESHOLD` | `5000` | 报销金额达到该值追加「管理员终审」二级审批 |
 | `SPRING_PROFILES_ACTIVE` | 空 | 设为 `prod` 触发严格自检 |
 
 **Python 侧**（`backend-python/.env.example`）
@@ -197,6 +198,8 @@ docker compose -f docker-compose.full.yml up -d --build
 | `RESULT_CACHE_TTL_SECONDS` / `RESULT_CACHE_MAX_SIZE` | 1800 / 500 |
 
 > 未配置嵌入模型时，审查会走数值降级路径（`analysis_mode=NUMERIC_FALLBACK`），功能可用但没有条款溯源。
+>
+> 发票 OCR：电子发票 PDF 直接使用 `pdfplumber` 文本层，无需额外依赖；PNG/JPG 图片需额外安装 `pip install pytesseract Pillow` 及 Tesseract 可执行程序（中文需 `chi_sim` 语言包）。识别时若配置了对话模型且正则缺失关键字段，会调用 LLM 做结构化补全。
 
 ---
 
@@ -240,13 +243,17 @@ Java 侧连续 3 次调用失败后熔断 30 秒，避免所有请求一起等�
 | `/api/dashboard/**` | 首页统计与动态 |
 | `/api/suppliers/**` | 供应商 CRUD（写操作限 ADMIN/FINANCE） |
 | `/api/contracts/**` | 合同 CRUD + 文件上传/替换（写操作限 ADMIN/FINANCE） |
-| `/api/invoices/**` | 发票录入、审核、删除 |
-| `/api/reimbursements/**` | 报销发起与审批 |
+| `/api/invoices/**` | 发票录入、审核、删除；`POST /api/invoices/ocr` 上传发票识别并返回预填字段 |
+| `/api/reimbursements/**` | 报销发起与审批；`GET /{id}/approvals` 审批进度，`PUT /{id}/approve` 逐级通过/拒绝 |
 | `/api/risk/analyze` | 触发风控分析（ADMIN/FINANCE/LEGAL） |
 | `/api/risk/records` | 风控记录分页 |
 | `/api/audit-logs` | 操作审计（仅 ADMIN） |
+| `/api/users/**` | 用户列表、角色分配、启停、重置密码（仅 ADMIN） |
+| `/api/reports/export` | CSV 报表导出：`invoices` / `contracts` / `reimbursements` / `risk` |
+| `/api/notifications/**` | 站内通知分页、未读数、单条/全部已读 |
+| `/api/auth/register`、`/api/auth/password` | 自助注册（免登录）、登录态修改密码 |
 | `/api/files/**` | 文件上传 / 下载 / 删除 |
-| `/health`、`/api/v1/review`、`/api/v1/pdf/**` | Python 服务端点 |
+| `/health`、`/api/v1/review`、`/api/v1/pdf/**`、`/api/v1/ocr/invoice` | Python 服务端点 |
 
 - 在线接口文档：<http://localhost:8080/swagger-ui.html>、<http://localhost:8000/docs>
 - 统一响应：`{ "code": 200, "message": "success", "data": ... }`（业务异常返回 HTTP 200 + 非 200 的 `code`；401/403 使用真实 HTTP 状态码）
@@ -255,10 +262,11 @@ Java 侧连续 3 次调用失败后熔断 30 秒，避免所有请求一起等�
 
 ## 数据库
 
-7 张表，Flyway 管理版本（`V1` 业务表 / `V2` 审计表 / `V3` 发票审核列）：
+9 张表，Flyway 管理版本（`V1` 业务表 / `V2` 审计表 / `V3` 发票审核列 / `V4` 审批任务 / `V5` 站内通知）：
 
 ```text
 t_user  t_supplier  t_contract  t_invoice  t_reimbursement  t_risk_record  t_audit_log
+t_approval_task  t_notification
 ```
 
 ```mermaid
@@ -269,6 +277,8 @@ erDiagram
     t_invoice ||--o{ t_reimbursement : invoice_id
     t_invoice ||--o{ t_risk_record : invoice_id
     t_contract ||--o{ t_risk_record : contract_id
+    t_reimbursement ||--o{ t_approval_task : reimbursement_id
+    t_user ||--o{ t_notification : username
 ```
 
 - 无外键约束，关联由业务代码维护；
@@ -310,14 +320,14 @@ cd frontend && npm run test
 
 **当前限制**
 
-1. 全仓库无 `@Transactional`，跨 MinIO 与 MySQL 的多步操作无原子性（失败仅告警，可能留孤儿对象或丢结论）。
+1. 存量合同/发票的跨 MinIO 与 MySQL 多步操作仍无事务补偿（失败仅告警，可能留孤儿对象或丢结论）；新增的报销审批流与通知已使用 `@Transactional`。
 2. 无数据行级权限：列表/详情接口只校验"已登录"，不校验数据归属。
 3. `@Valid` 校验失败未单独映射，前端会看到"系统繁忙"（code 500）。
 4. 令牌黑名单与熔断计数为进程内状态，多实例部署失效（无 Redis）。
 5. `t_risk_record` 按时间排序缺少组合索引，深分页与大量审计数据未做治理。
 6. 容器部署时 Nginx 未显式配置 `client_max_body_size`，大文件上传可能先被 413 拦截，需与 50MB 业务上限对齐。
-7. 无用户管理、无 OCR、无多级审批、无报表导出。
-8. AI 主链路需真实嵌入模型配置，仓库内未做端到端准确率评测。
+7. 审批流为内置两级（财务初审 + 管理员终审，金额阈值可配），未提供图形化流程配置；通知仅站内，无邮件/短信外发；报表导出仅 CSV、单次上限 5000 条。
+8. AI 主链路需真实嵌入模型配置，仓库内未做端到端准确率评测；图片 OCR 需可选安装 pytesseract/Tesseract。
 
 **改进优先级**
 
