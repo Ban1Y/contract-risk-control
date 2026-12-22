@@ -12,6 +12,14 @@ export interface UserInfo {
   role: string
 }
 
+export interface RegisterParams {
+  username: string
+  password: string
+  realName?: string
+  email?: string
+  phone?: string
+}
+
 export interface LoginResult {
   token: string
   userInfo: UserInfo
@@ -19,6 +27,14 @@ export interface LoginResult {
 
 export function loginApi(params: LoginParams): Promise<LoginResult> {
   return request.post('/api/auth/login', params)
+}
+
+export function registerApi(params: RegisterParams): Promise<UserInfo> {
+  return request.post('/api/auth/register', params)
+}
+
+export function changePasswordApi(params: { oldPassword: string; newPassword: string }): Promise<void> {
+  return request.put('/api/auth/password', params)
 }
 
 export function getUserInfoApi(): Promise<UserInfo> {

@@ -135,6 +135,11 @@
           </el-form-item>
         </el-form>
 
+        <div class="register-entry">
+          <span>还没有账号？</span>
+          <el-button link type="primary" @click="openRegister">立即注册</el-button>
+        </div>
+
         <div class="demo-card">
           <div class="demo-label">
             <span class="demo-dot"></span>
@@ -150,6 +155,40 @@
         <p class="form-copyright">© 2026 合同风控 · 企业内部系统</p>
       </div>
     </section>
+
+    <el-dialog v-model="registerVisible" title="注册账号" width="440px" destroy-on-close append-to-body>
+      <el-form
+        ref="registerFormRef"
+        :model="registerForm"
+        :rules="registerRules"
+        label-position="top"
+        size="large"
+        @keyup.enter="handleRegister"
+      >
+        <el-form-item label="用户名" prop="username">
+          <el-input v-model="registerForm.username" placeholder="3~30 位字母、数字或下划线" autocomplete="username" />
+        </el-form-item>
+        <el-form-item label="真实姓名" prop="realName">
+          <el-input v-model="registerForm.realName" placeholder="用于审批与报销展示" />
+        </el-form-item>
+        <el-form-item label="登录密码" prop="password">
+          <el-input v-model="registerForm.password" type="password" show-password placeholder="至少 6 位" autocomplete="new-password" />
+        </el-form-item>
+        <el-form-item label="确认密码" prop="confirmPassword">
+          <el-input v-model="registerForm.confirmPassword" type="password" show-password placeholder="请再次输入密码" autocomplete="new-password" />
+        </el-form-item>
+        <el-alert
+          title="自助注册默认为「普通用户」角色，如需财务、法务或管理员权限，请联系管理员在用户管理中分配。"
+          type="info"
+          :closable="false"
+          show-icon
+        />
+      </el-form>
+      <template #footer>
+        <el-button @click="registerVisible = false">取消</el-button>
+        <el-button type="primary" :loading="registerLoading" @click="handleRegister">提交注册</el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
@@ -160,6 +199,7 @@ import { ElMessage } from 'element-plus'
 import { User, Lock, Right, Files, Aim, CircleCheck } from '@element-plus/icons-vue'
 import type { FormInstance, FormRules } from 'element-plus'
 import { useUserStore } from '@/stores/user'
+import { registerApi } from '@/api/auth'
 
 const router = useRouter()
 const route = useRoute()
@@ -182,6 +222,72 @@ const rules: FormRules = {
     { required: true, message: '请输入密码', trigger: 'blur' },
     { min: 4, message: '密码至少4个字符', trigger: 'blur' }
   ]
+}
+
+const registerVisible = ref(false)
+const registerLoading = ref(false)
+const registerFormRef = ref<FormInstance>()
+const registerForm = reactive({
+  username: '',
+  realName: '',
+  password: '',
+  confirmPassword: ''
+})
+
+const registerRules: FormRules = {
+  username: [
+    { required: true, message: '请输入用户名', trigger: 'blur' },
+    { pattern: /^[A-Za-z0-9_]{3,30}$/, message: '用户名需为 3~30 位字母、数字或下划线', trigger: 'blur' }
+  ],
+  realName: [{ required: true, message: '请输入真实姓名', trigger: 'blur' }],
+  password: [
+    { required: true, message: '请输入密码', trigger: 'blur' },
+    { min: 6, max: 64, message: '密码长度需为 6~64 位', trigger: 'blur' }
+  ],
+  confirmPassword: [
+    { required: true, message: '请再次输入密码', trigger: 'blur' },
+    {
+      validator: (_rule, value, callback) => {
+        if (value !== registerForm.password) {
+          callback(new Error('两次输入的密码不一致'))
+        } else {
+          callback()
+        }
+      },
+      trigger: 'blur'
+    }
+  ]
+}
+
+function openRegister() {
+  registerForm.username = ''
+  registerForm.realName = ''
+  registerForm.password = ''
+  registerForm.confirmPassword = ''
+  registerVisible.value = true
+}
+
+async function handleRegister() {
+  if (!registerFormRef.value) return
+  const valid = await registerFormRef.value.validate().catch(() => false)
+  if (!valid) return
+
+  registerLoading.value = true
+  try {
+    await registerApi({
+      username: registerForm.username.trim(),
+      password: registerForm.password,
+      realName: registerForm.realName.trim()
+    })
+    ElMessage.success('注册成功，请使用新账号登录')
+    loginForm.username = registerForm.username.trim()
+    loginForm.password = ''
+    registerVisible.value = false
+  } catch {
+    // 错误提示由请求拦截器统一处理
+  } finally {
+    registerLoading.value = false
+  }
 }
 
 async function handleLogin() {
@@ -209,6 +315,16 @@ async function handleLogin() {
 </script>
 
 <style scoped>
+.register-entry {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  margin: -6px 0 16px;
+  color: var(--text-muted, #64748b);
+  font-size: 12px;
+}
+
 .login-page {
   display: grid;
   grid-template-columns: minmax(0, 1.15fr) minmax(440px, 0.85fr);

@@ -1,6 +1,9 @@
 package com.contract.riskcontrol.controller;
 
+import com.contract.riskcontrol.dto.ChangePasswordRequest;
+import com.contract.riskcontrol.dto.RegisterRequest;
 import com.contract.riskcontrol.dto.Result;
+import com.contract.riskcontrol.dto.UserVO;
 import com.contract.riskcontrol.entity.User;
 import com.contract.riskcontrol.service.UserService;
 import com.contract.riskcontrol.util.JwtUtil;
@@ -8,6 +11,7 @@ import com.contract.riskcontrol.util.TokenBlacklist;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import lombok.Data;
+import org.springframework.security.core.Authentication;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.web.bind.annotation.*;
 
@@ -61,6 +65,32 @@ public class AuthController {
         );
 
         return Result.success(data);
+    }
+
+    @Operation(summary = "用户注册", description = "自助注册普通员工账号，角色固定为 USER，需由管理员后续分配角色")
+    @PostMapping("/register")
+    public Result<UserVO> register(@RequestBody RegisterRequest request) {
+        return Result.success(userService.register(request));
+    }
+
+    @Operation(summary = "修改当前用户密码", description = "校验原密码后更新密码，并使当前令牌失效需重新登录")
+    @PutMapping("/password")
+    public Result<Void> changePassword(@RequestBody ChangePasswordRequest request,
+                                       Authentication authentication,
+                                       @RequestHeader(value = "Authorization", required = false) String authHeader) {
+        if (authentication == null || !authentication.isAuthenticated()) {
+            return Result.error(401, "未登录或登录已过期");
+        }
+        userService.changePassword(authentication.getName(), request.getOldPassword(), request.getNewPassword());
+        if (authHeader != null && authHeader.startsWith("Bearer ")) {
+            String token = authHeader.substring(7).trim();
+            try {
+                tokenBlacklist.revoke(token, jwtUtil.getExpirationFromToken(token));
+            } catch (Exception ignored) {
+                // 令牌解析失败时无需加入黑名单
+            }
+        }
+        return Result.success();
     }
 
     @Operation(summary = "用户登出", description = "将当前令牌加入黑名单，过期前不可再次使用")
