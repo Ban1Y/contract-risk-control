@@ -4,7 +4,7 @@
       <div class="wb-page-heading">
         <span class="wb-eyebrow">EXPENSE WORKFLOW</span>
         <h1 class="wb-title">报销管理</h1>
-        <p class="wb-subtitle">基于已录入发票发起报销申请，并由财务完成通过或拒绝审批。</p>
+        <p class="wb-subtitle">基于已录入发票发起报销申请，按金额进入「财务初审 → 管理员终审」多级审批流。</p>
       </div>
       <div class="wb-actions">
         <el-button type="primary" :icon="Plus" @click="openCreateDialog">新增报销单</el-button>
@@ -56,7 +56,7 @@
             <el-tag :type="statusTag(row.status)" effect="light" size="small">{{ statusLabel(row.status) }}</el-tag>
           </template>
         </el-table-column>
-        <el-table-column prop="approvedBy" label="审批人" width="110">
+        <el-table-column prop="approvedBy" label="当前/最终审批人" width="130">
           <template #default="{ row }">{{ row.approvedBy || '-' }}</template>
         </el-table-column>
         <el-table-column prop="approvedAt" label="审批时间" width="168">
@@ -65,11 +65,12 @@
         <el-table-column prop="description" label="报销说明" min-width="180" show-overflow-tooltip>
           <template #default="{ row }">{{ row.description || '-' }}</template>
         </el-table-column>
-        <el-table-column label="操作" fixed="right" width="196" align="center">
+        <el-table-column label="操作" fixed="right" width="250" align="center">
           <template #default="{ row }">
+            <el-button text type="primary" size="small" :icon="View" @click="openProgressDialog(row)">审批进度</el-button>
             <template v-if="userStore.canManage && row.status === 'PENDING'">
-              <el-button text type="success" size="small" @click="handleReview(row, 'APPROVED')">通过</el-button>
-              <el-button text type="danger" size="small" @click="handleReview(row, 'REJECTED')">拒绝</el-button>
+              <el-button text type="success" size="small" @click="openApproveDialog(row, 'APPROVE')">通过</el-button>
+              <el-button text type="danger" size="small" @click="openApproveDialog(row, 'REJECT')">拒绝</el-button>
             </template>
             <el-popconfirm
               v-if="userStore.canManage"
@@ -143,20 +144,112 @@
         <el-button type="primary" :loading="submitLoading" @click="handleSubmit">提交报销单</el-button>
       </template>
     </el-dialog>
+
+    <el-dialog
+      v-model="approvalVisible"
+      :title="approvalTitle"
+      :width="600"
+      destroy-on-close
+      class="approval-dialog"
+    >
+      <div v-if="selectedRow" class="approval-summary">
+        <div>
+          <span class="summary-label">报销单号</span>
+          <strong>{{ selectedRow.reimbursementNo }}</strong>
+        </div>
+        <div>
+          <span class="summary-label">金额</span>
+          <strong>¥{{ formatMoney(selectedRow.amount) }}</strong>
+        </div>
+        <div>
+          <span class="summary-label">状态</span>
+          <el-tag :type="statusTag(selectedRow.status)" size="small">{{ statusLabel(selectedRow.status) }}</el-tag>
+        </div>
+      </div>
+
+      <el-alert
+        v-if="selectedRow && selectedRow.status === 'PENDING' && currentPendingTask"
+        :title="`当前待审批环节：${currentPendingTask.stepName}（需 ${roleLabel(currentPendingTask.requiredRole)} 角色，管理员可越级）`"
+        type="warning"
+        :closable="false"
+        show-icon
+        class="approval-alert"
+      />
+
+      <el-skeleton v-if="approvalLoading" :rows="3" animated />
+      <template v-else>
+        <el-timeline v-if="approvalTasks.length" class="approval-timeline">
+          <el-timeline-item
+            v-for="task in approvalTasks"
+            :key="task.id"
+            :timestamp="task.actedAt ? formatTime(task.actedAt) : '待处理'"
+            :type="timelineType(task.status)"
+            placement="top"
+          >
+            <div class="task-card" :class="{ active: task.status === 'PENDING' }">
+              <div class="task-head">
+                <strong>{{ task.stepNo }}. {{ task.stepName }}</strong>
+                <el-tag :type="taskStatusTag(task.status)" size="small" effect="light">
+                  {{ taskStatusLabel(task.status) }}
+                </el-tag>
+              </div>
+              <p class="task-meta">
+                审批角色：{{ roleLabel(task.requiredRole) }} · 审批人：{{ task.approver || '待审批' }}
+              </p>
+              <p v-if="task.comment" class="task-comment">审批意见：{{ task.comment }}</p>
+            </div>
+          </el-timeline-item>
+        </el-timeline>
+        <el-empty v-else description="暂无审批任务（存量单据将按单步审批处理）" :image-size="64" />
+
+        <div v-if="decisionMode" class="decision-panel">
+          <div class="decision-title">
+            {{ decisionMode === 'REJECT' ? '填写拒绝意见（必填）' : '填写审批意见（可选）' }}
+          </div>
+          <el-input
+            v-model="approvalComment"
+            type="textarea"
+            :rows="3"
+            maxlength="500"
+            show-word-limit
+            :placeholder="decisionMode === 'REJECT' ? '请说明拒绝原因，便于申请人修改后重新提交' : '可补充审批通过说明'"
+          />
+        </div>
+      </template>
+
+      <template #footer>
+        <el-button @click="approvalVisible = false">关闭</el-button>
+        <template v-if="selectedRow && selectedRow.status === 'PENDING' && userStore.canManage">
+          <template v-if="!decisionMode">
+            <el-button type="danger" plain @click="decisionMode = 'REJECT'">拒绝</el-button>
+            <el-button type="primary" @click="decisionMode = 'APPROVE'">通过当前环节</el-button>
+          </template>
+          <template v-else>
+            <el-button @click="decisionMode = null">返回</el-button>
+            <el-button
+              :type="decisionMode === 'REJECT' ? 'danger' : 'primary'"
+              :loading="deciding"
+              @click="submitDecision"
+            >{{ decisionMode === 'REJECT' ? '确认拒绝' : '确认通过' }}</el-button>
+          </template>
+        </template>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
 <script setup lang="ts">
-import { onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, reactive, ref } from 'vue'
 import { ElMessage } from 'element-plus'
-import { Plus, Search, Refresh, Delete } from '@element-plus/icons-vue'
+import { Plus, Search, Refresh, Delete, View } from '@element-plus/icons-vue'
 import {
   getReimbursementList,
   createReimbursement,
-  updateReimbursementStatus,
+  getReimbursementApprovals,
+  approveReimbursement,
   deleteReimbursement
 } from '@/api/reimbursement'
-import type { ReimbursementItem } from '@/api/reimbursement'
+import type { ApprovalTaskItem, ReimbursementItem } from '@/api/reimbursement'
 import { getInvoiceList } from '@/api/invoice'
 import type { InvoiceItem } from '@/api/invoice'
 import { useUserStore } from '@/stores/user'
@@ -168,6 +261,23 @@ const submitLoading = ref(false)
 const tableData = ref<ReimbursementItem[]>([])
 const invoiceList = ref<InvoiceItem[]>([])
 const dialogVisible = ref(false)
+
+const approvalVisible = ref(false)
+const approvalLoading = ref(false)
+const deciding = ref(false)
+const approvalTasks = ref<ApprovalTaskItem[]>([])
+const selectedRow = ref<ReimbursementItem | null>(null)
+const decisionMode = ref<'APPROVE' | 'REJECT' | null>(null)
+const approvalComment = ref('')
+
+const currentPendingTask = computed(() =>
+  approvalTasks.value.find(task => task.status === 'PENDING') || null
+)
+const approvalTitle = computed(() => {
+  if (decisionMode.value === 'APPROVE') return '审批通过'
+  if (decisionMode.value === 'REJECT') return '审批拒绝'
+  return '审批进度'
+})
 
 const filterForm = reactive({
   reimbursementNo: '',
@@ -277,7 +387,7 @@ async function handleSubmit() {
       amount: formData.amount!,
       description: formData.description || undefined
     })
-    ElMessage.success('报销单已提交，等待财务审批')
+    ElMessage.success('报销单已提交，已进入多级审批流程')
     dialogVisible.value = false
     fetchData()
   } catch {
@@ -287,13 +397,59 @@ async function handleSubmit() {
   }
 }
 
-async function handleReview(row: ReimbursementItem, status: string) {
+async function loadApprovalTasks(id: number) {
+  approvalLoading.value = true
   try {
-    await updateReimbursementStatus(row.id, status)
-    ElMessage.success(status === 'APPROVED' ? '报销单已通过' : '报销单已拒绝')
+    approvalTasks.value = await getReimbursementApprovals(id)
+  } catch {
+    approvalTasks.value = []
+  } finally {
+    approvalLoading.value = false
+  }
+}
+
+async function openProgressDialog(row: ReimbursementItem) {
+  selectedRow.value = row
+  decisionMode.value = null
+  approvalComment.value = ''
+  approvalVisible.value = true
+  await loadApprovalTasks(row.id)
+}
+
+async function openApproveDialog(row: ReimbursementItem, decision: 'APPROVE' | 'REJECT') {
+  selectedRow.value = row
+  decisionMode.value = decision
+  approvalComment.value = ''
+  approvalVisible.value = true
+  await loadApprovalTasks(row.id)
+}
+
+async function submitDecision() {
+  if (!selectedRow.value || !decisionMode.value) return
+  if (decisionMode.value === 'REJECT' && approvalComment.value.trim().length < 2) {
+    ElMessage.warning('拒绝审批时请填写至少 2 个字的意见')
+    return
+  }
+
+  deciding.value = true
+  try {
+    const updated = await approveReimbursement(selectedRow.value.id, {
+      decision: decisionMode.value,
+      comment: approvalComment.value.trim() || undefined
+    })
+    ElMessage.success(
+      updated.status === 'APPROVED'
+        ? '报销单已全部审批通过'
+        : updated.status === 'REJECTED'
+          ? '报销单已拒绝'
+          : '当前环节已通过，已流转至下一级审批'
+    )
+    approvalVisible.value = false
     fetchData()
   } catch {
     // Error handled by interceptor
+  } finally {
+    deciding.value = false
   }
 }
 
@@ -321,6 +477,34 @@ function statusLabel(status: string): string {
   return map[status] || status
 }
 
+function taskStatusTag(status: string): 'success' | 'warning' | 'danger' | 'info' {
+  const map: Record<string, 'success' | 'warning' | 'danger' | 'info'> = {
+    APPROVED: 'success', REJECTED: 'danger', PENDING: 'warning', SKIPPED: 'info'
+  }
+  return map[status] || 'info'
+}
+
+function taskStatusLabel(status: string): string {
+  const map: Record<string, string> = {
+    APPROVED: '已通过', REJECTED: '已拒绝', PENDING: '待审批', SKIPPED: '已跳过'
+  }
+  return map[status] || status
+}
+
+function timelineType(status: string): 'success' | 'warning' | 'danger' | 'primary' | 'info' {
+  const map: Record<string, 'success' | 'warning' | 'danger' | 'primary' | 'info'> = {
+    APPROVED: 'success', REJECTED: 'danger', PENDING: 'primary', SKIPPED: 'info'
+  }
+  return map[status] || 'info'
+}
+
+function roleLabel(role: string): string {
+  const map: Record<string, string> = {
+    ADMIN: '管理员', FINANCE: '财务', LEGAL: '法务', USER: '普通用户'
+  }
+  return map[role] || role
+}
+
 function formatMoney(value?: number): string {
   if (value === undefined || value === null) return '0.00'
   return value.toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
@@ -344,5 +528,83 @@ onMounted(fetchData)
 <style scoped>
 .reimbursement-table {
   width: 100%;
+}
+
+.approval-summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 24px;
+  padding: 14px 16px;
+  margin-bottom: 14px;
+  background: var(--surface-soft, #f8fafc);
+  border: 1px solid var(--line, #e2e8f0);
+  border-radius: 10px;
+}
+
+.approval-summary > div {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.summary-label {
+  color: var(--text-subtle, #64748b);
+  font-size: 11px;
+}
+
+.approval-alert {
+  margin-bottom: 16px;
+}
+
+.approval-timeline {
+  padding: 4px 4px 0;
+  max-height: 380px;
+  overflow-y: auto;
+}
+
+.task-card {
+  padding: 12px 14px;
+  background: var(--surface, #fff);
+  border: 1px solid var(--line, #e2e8f0);
+  border-radius: 10px;
+}
+
+.task-card.active {
+  border-color: rgba(20, 184, 166, 0.45);
+  box-shadow: 0 0 0 3px rgba(20, 184, 166, 0.08);
+}
+
+.task-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 6px;
+}
+
+.task-meta,
+.task-comment {
+  margin: 0;
+  color: var(--text-muted, #64748b);
+  font-size: 12px;
+  line-height: 1.7;
+}
+
+.task-comment {
+  margin-top: 4px;
+  color: var(--text-main, #0f172a);
+}
+
+.decision-panel {
+  margin-top: 16px;
+  padding-top: 14px;
+  border-top: 1px dashed var(--line, #e2e8f0);
+}
+
+.decision-title {
+  margin-bottom: 8px;
+  color: var(--text-strong, #0f172a);
+  font-size: 13px;
+  font-weight: 600;
 }
 </style>

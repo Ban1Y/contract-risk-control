@@ -8,12 +8,13 @@ import com.contract.riskcontrol.entity.Reimbursement;
 import com.contract.riskcontrol.enums.ReimbursementStatus;
 import com.contract.riskcontrol.exception.BusinessException;
 import com.contract.riskcontrol.mapper.ReimbursementMapper;
+import com.contract.riskcontrol.service.ApprovalWorkflowService;
 import com.contract.riskcontrol.service.InvoiceService;
 import com.contract.riskcontrol.service.ReimbursementService;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
 
-import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -24,16 +25,13 @@ import java.util.stream.Collectors;
 public class ReimbursementServiceImpl extends ServiceImpl<ReimbursementMapper, Reimbursement>
         implements ReimbursementService {
 
-    private static final Set<String> ALLOWED_STATUS = Set.of(
-            ReimbursementStatus.PENDING.getCode(),
-            ReimbursementStatus.APPROVED.getCode(),
-            ReimbursementStatus.REJECTED.getCode()
-    );
-
     private final InvoiceService invoiceService;
+    private final ApprovalWorkflowService approvalWorkflowService;
 
-    public ReimbursementServiceImpl(InvoiceService invoiceService) {
+    public ReimbursementServiceImpl(InvoiceService invoiceService,
+                                    ApprovalWorkflowService approvalWorkflowService) {
         this.invoiceService = invoiceService;
+        this.approvalWorkflowService = approvalWorkflowService;
     }
 
     @Override
@@ -70,6 +68,7 @@ public class ReimbursementServiceImpl extends ServiceImpl<ReimbursementMapper, R
     }
 
     @Override
+    @Transactional(rollbackFor = Exception.class)
     public Reimbursement createReimbursement(Reimbursement reimbursement) {
         if (!StringUtils.hasText(reimbursement.getReimbursementNo())) {
             throw new BusinessException(400, "报销单号不能为空");
@@ -83,25 +82,16 @@ public class ReimbursementServiceImpl extends ServiceImpl<ReimbursementMapper, R
 
         reimbursement.setStatus(ReimbursementStatus.PENDING.getCode());
         this.save(reimbursement);
+        // 生成多级审批任务并通知第一级审批角色
+        approvalWorkflowService.initFlow(reimbursement);
         return reimbursement;
     }
 
     @Override
     public boolean review(Long id, String status, String reviewer) {
-        String normalized = status == null ? "" : status.trim().toUpperCase();
-        if (!ALLOWED_STATUS.contains(normalized)) {
-            throw new BusinessException(400, "非法的报销单状态: " + status);
-        }
-
-        Reimbursement reimbursement = this.getById(id);
-        if (reimbursement == null) {
-            return false;
-        }
-
-        reimbursement.setStatus(normalized);
-        reimbursement.setApprovedBy(reviewer);
-        reimbursement.setApprovedAt(LocalDateTime.now());
-        return this.updateById(reimbursement);
+        // 兼容旧接口：内部转交审批流，按 ADMIN 越级处理当前步骤
+        Reimbursement result = approvalWorkflowService.legacyReview(id, status, reviewer);
+        return result != null;
     }
 
     @Override

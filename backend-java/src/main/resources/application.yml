@@ -26,6 +26,9 @@ spring:
 app:
   cors:
     allowed-origins: ${CORS_ALLOWED_ORIGINS:http://localhost:5173,http://127.0.0.1:5173}
+  approval:
+    # 报销金额达到该阈值时追加「管理员终审」二级审批
+    admin-threshold: ${APPROVAL_ADMIN_THRESHOLD:5000}
 
 mybatis-plus:
   configuration:

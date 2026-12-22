@@ -45,6 +45,29 @@ export function updateReimbursementStatus(id: number, status: string): Promise<v
   return request.put(`/api/reimbursements/${id}/status`, null, { params: { status } })
 }
 
+export interface ApprovalTaskItem {
+  id: number
+  reimbursementId: number
+  stepNo: number
+  stepName: string
+  requiredRole: string
+  approver?: string
+  status: string
+  comment?: string
+  actedAt?: string
+}
+
+export function getReimbursementApprovals(id: number): Promise<ApprovalTaskItem[]> {
+  return request.get(`/api/reimbursements/${id}/approvals`)
+}
+
+export function approveReimbursement(
+  id: number,
+  data: { decision: 'APPROVE' | 'REJECT'; comment?: string }
+): Promise<ReimbursementItem> {
+  return request.put(`/api/reimbursements/${id}/approve`, data)
+}
+
 export function deleteReimbursement(id: number): Promise<void> {
   return request.delete(`/api/reimbursements/${id}`)
 }
