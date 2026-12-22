@@ -55,6 +55,18 @@ const routes: RouteRecordRaw[] = [
         name: 'ReviewHistory',
         component: () => import('@/views/ReviewHistory.vue'),
         meta: { requiresAuth: true, title: '审查历史' }
+      },
+      {
+        path: 'reports',
+        name: 'Reports',
+        component: () => import('@/views/reports.vue'),
+        meta: { requiresAuth: true, title: '报表导出' }
+      },
+      {
+        path: 'users',
+        name: 'Users',
+        component: () => import('@/views/user-management.vue'),
+        meta: { requiresAuth: true, title: '用户管理' }
       }
     ]
   },

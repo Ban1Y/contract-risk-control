@@ -14,6 +14,10 @@ export const useUserStore = defineStore('user', () => {
   const canManage = computed(() => ['ADMIN', 'FINANCE'].includes(role.value))
   // 财务/管理员/法务：可发起风控审查
   const canAnalyze = computed(() => ['ADMIN', 'FINANCE', 'LEGAL'].includes(role.value))
+  // 财务/管理员/法务：可导出业务台账报表
+  const canExport = computed(() => ['ADMIN', 'FINANCE', 'LEGAL'].includes(role.value))
+  // 仅管理员：可进入用户管理分配角色
+  const isAdmin = computed(() => role.value === 'ADMIN')
 
   function readUserInfo(): UserInfo | null {
     const saved = localStorage.getItem('userInfo')
@@ -75,6 +79,8 @@ export const useUserStore = defineStore('user', () => {
     role,
     canManage,
     canAnalyze,
+    canExport,
+    isAdmin,
     getToken,
     login,
     setUserInfo,

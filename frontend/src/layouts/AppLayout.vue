@@ -56,6 +56,14 @@
               <el-icon><Tickets /></el-icon>
               <template #title>审查历史</template>
             </el-menu-item>
+            <el-menu-item v-if="userStore.canExport" index="/reports">
+              <el-icon><DataAnalysis /></el-icon>
+              <template #title>报表导出</template>
+            </el-menu-item>
+            <el-menu-item v-if="userStore.isAdmin" index="/users">
+              <el-icon><UserFilled /></el-icon>
+              <template #title>用户管理</template>
+            </el-menu-item>
           </el-menu>
 
           <div v-show="!sidebarCollapsed" class="engine-card">
@@ -110,6 +118,50 @@
                 <el-icon :size="18"><Refresh /></el-icon>
               </el-button>
             </el-tooltip>
+            <el-popover
+              placement="bottom-end"
+              :width="390"
+              trigger="click"
+              popper-class="notice-popover"
+              @show="handleOpenNotifications"
+            >
+              <template #reference>
+                <el-badge :value="unreadCount" :max="99" :hidden="unreadCount === 0" class="notice-badge">
+                  <el-button text class="header-action-btn" aria-label="消息通知">
+                    <el-icon :size="18"><Bell /></el-icon>
+                  </el-button>
+                </el-badge>
+              </template>
+              <div class="notice-panel">
+                <div class="notice-head">
+                  <strong>消息通知</strong>
+                  <div>
+                    <el-button link type="primary" size="small" :disabled="unreadCount === 0" @click="handleMarkAllRead">
+                      全部已读
+                    </el-button>
+                    <el-button link size="small" @click="loadNotifications">刷新</el-button>
+                  </div>
+                </div>
+                <div v-if="notificationLoading" class="notice-empty">加载中...</div>
+                <div v-else-if="!notifications.length" class="notice-empty">暂无通知</div>
+                <div v-else class="notice-list">
+                  <div
+                    v-for="item in notifications"
+                    :key="item.id"
+                    class="notice-item"
+                    :class="{ unread: item.isRead === 0 }"
+                    @click="handleReadNotification(item)"
+                  >
+                    <div class="notice-item-head">
+                      <el-tag size="small" :type="noticeTypeTag(item.type)" effect="light">{{ noticeTypeLabel(item.type) }}</el-tag>
+                      <span class="notice-time">{{ formatNoticeTime(item.createdAt) }}</span>
+                    </div>
+                    <p class="notice-title">{{ item.title }}</p>
+                    <p v-if="item.content" class="notice-content">{{ item.content }}</p>
+                  </div>
+                </div>
+              </div>
+            </el-popover>
             <span class="header-separator"></span>
             <el-dropdown trigger="click" @command="handleCommand">
               <span class="header-user">
@@ -141,17 +193,51 @@
         </el-main>
       </el-container>
     </el-container>
+
+    <el-dialog v-model="profileVisible" title="个人信息与修改密码" width="480px" destroy-on-close append-to-body>
+      <el-descriptions :column="1" border size="small">
+        <el-descriptions-item label="用户名">{{ userStore.userInfo?.username || '-' }}</el-descriptions-item>
+        <el-descriptions-item label="姓名">{{ userName }}</el-descriptions-item>
+        <el-descriptions-item label="角色">{{ userRole }}</el-descriptions-item>
+      </el-descriptions>
+      <el-divider content-position="left">修改密码</el-divider>
+      <el-form ref="passwordFormRef" :model="passwordForm" :rules="passwordRules" label-position="top">
+        <el-form-item label="原密码" prop="oldPassword">
+          <el-input v-model="passwordForm.oldPassword" type="password" show-password placeholder="请输入当前密码" autocomplete="current-password" />
+        </el-form-item>
+        <el-form-item label="新密码" prop="newPassword">
+          <el-input v-model="passwordForm.newPassword" type="password" show-password placeholder="6~64 位，且不能与原密码相同" autocomplete="new-password" />
+        </el-form-item>
+        <el-form-item label="确认新密码" prop="confirmPassword">
+          <el-input v-model="passwordForm.confirmPassword" type="password" show-password placeholder="请再次输入新密码" autocomplete="new-password" />
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="profileVisible = false">取消</el-button>
+        <el-button type="primary" :loading="passwordLoading" @click="handleChangePassword">确认修改</el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
 <script setup lang="ts">
-import { ref, computed, onMounted, onBeforeUnmount } from 'vue'
+import { ref, reactive, computed, onMounted, onBeforeUnmount } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
+import type { FormInstance, FormRules } from 'element-plus'
 import { useUserStore } from '@/stores/user'
+import { changePasswordApi } from '@/api/auth'
+import {
+  getNotifications,
+  getUnreadCount,
+  markNotificationRead,
+  markAllNotificationsRead
+} from '@/api/notification'
+import type { NotificationItem } from '@/api/notification'
 import {
   HomeFilled, Document, Files, OfficeBuilding, Money, Aim, Tickets,
-  Fold, Expand, Refresh, ArrowDown,
+  DataAnalysis, UserFilled,
+  Fold, Expand, Refresh, ArrowDown, Bell,
   User, SwitchButton
 } from '@element-plus/icons-vue'
 
@@ -165,10 +251,46 @@ const currentTitle = computed(() => route.meta?.title as string || '')
 const userName = computed(() => userStore.userInfo?.realName || userStore.userInfo?.username || '管理员')
 const userRole = computed(() => {
   const role = userStore.userInfo?.role
-  const map: Record<string, string> = { ADMIN: '系统管理员', USER: '普通用户', REVIEWER: '风控审查员' }
+  const map: Record<string, string> = {
+    ADMIN: '系统管理员', FINANCE: '财务', LEGAL: '法务', USER: '普通用户', REVIEWER: '风控审查员'
+  }
   return map[role || ''] || '用户'
 })
 const userInitial = computed(() => userName.value.charAt(0).toUpperCase())
+
+const unreadCount = ref(0)
+const notifications = ref<NotificationItem[]>([])
+const notificationLoading = ref(false)
+let noticeTimer: number | undefined
+
+const profileVisible = ref(false)
+const passwordLoading = ref(false)
+const passwordFormRef = ref<FormInstance>()
+const passwordForm = reactive({
+  oldPassword: '',
+  newPassword: '',
+  confirmPassword: ''
+})
+const passwordRules: FormRules = {
+  oldPassword: [{ required: true, message: '请输入原密码', trigger: 'blur' }],
+  newPassword: [
+    { required: true, message: '请输入新密码', trigger: 'blur' },
+    { min: 6, max: 64, message: '新密码长度需为 6~64 位', trigger: 'blur' }
+  ],
+  confirmPassword: [
+    { required: true, message: '请再次输入新密码', trigger: 'blur' },
+    {
+      validator: (_rule, value, callback) => {
+        if (value !== passwordForm.newPassword) {
+          callback(new Error('两次输入的新密码不一致'))
+        } else {
+          callback()
+        }
+      },
+      trigger: 'blur'
+    }
+  ]
+}
 
 let viewportQuery: MediaQueryList | null = null
 
@@ -186,7 +308,104 @@ function handleCommand(command: string) {
     ElMessage.success('已退出登录')
     router.push('/login')
   } else if (command === 'profile') {
-    ElMessage.info('个人信息功能开发中')
+    passwordForm.oldPassword = ''
+    passwordForm.newPassword = ''
+    passwordForm.confirmPassword = ''
+    profileVisible.value = true
+  }
+}
+
+async function loadUnreadCount() {
+  try {
+    unreadCount.value = await getUnreadCount()
+  } catch {
+    // 通知未读数是辅助信息，轮询失败静默忽略
+  }
+}
+
+async function loadNotifications() {
+  notificationLoading.value = true
+  try {
+    const res = await getNotifications({ pageNum: 1, pageSize: 8 })
+    notifications.value = res.records
+  } catch {
+    notifications.value = []
+  } finally {
+    notificationLoading.value = false
+  }
+}
+
+function handleOpenNotifications() {
+  loadNotifications()
+  loadUnreadCount()
+}
+
+async function handleReadNotification(item: NotificationItem) {
+  if (item.isRead === 1) return
+  try {
+    await markNotificationRead(item.id)
+    item.isRead = 1
+    unreadCount.value = Math.max(0, unreadCount.value - 1)
+  } catch {
+    // 拦截器统一提示
+  }
+}
+
+async function handleMarkAllRead() {
+  try {
+    await markAllNotificationsRead()
+    notifications.value = notifications.value.map(item => ({ ...item, isRead: 1 }))
+    unreadCount.value = 0
+    ElMessage.success('已全部标记为已读')
+  } catch {
+    // 拦截器统一提示
+  }
+}
+
+function noticeTypeTag(type: string): 'primary' | 'success' | 'warning' | 'danger' | 'info' {
+  const map: Record<string, 'primary' | 'success' | 'warning' | 'danger' | 'info'> = {
+    SUCCESS: 'success', WARNING: 'warning', DANGER: 'danger', INFO: 'info'
+  }
+  return map[type] || 'info'
+}
+
+function noticeTypeLabel(type: string): string {
+  const map: Record<string, string> = {
+    SUCCESS: '通过', WARNING: '待办', DANGER: '预警', INFO: '通知'
+  }
+  return map[type] || '通知'
+}
+
+function formatNoticeTime(value?: string): string {
+  if (!value) return ''
+  try {
+    return new Date(value).toLocaleString('zh-CN', {
+      month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit'
+    })
+  } catch {
+    return value
+  }
+}
+
+async function handleChangePassword() {
+  if (!passwordFormRef.value) return
+  const valid = await passwordFormRef.value.validate().catch(() => false)
+  if (!valid) return
+
+  passwordLoading.value = true
+  try {
+    await changePasswordApi({
+      oldPassword: passwordForm.oldPassword,
+      newPassword: passwordForm.newPassword
+    })
+    ElMessage.success('密码修改成功，请使用新密码重新登录')
+    profileVisible.value = false
+    userStore.logout()
+    router.push('/login')
+  } catch {
+    // 拦截器统一提示
+  } finally {
+    passwordLoading.value = false
   }
 }
 
@@ -194,10 +413,13 @@ onMounted(() => {
   viewportQuery = window.matchMedia('(max-width: 1180px)')
   syncSidebar(viewportQuery)
   viewportQuery.addEventListener('change', syncSidebar)
+  loadUnreadCount()
+  noticeTimer = window.setInterval(loadUnreadCount, 30000)
 })
 
 onBeforeUnmount(() => {
   viewportQuery?.removeEventListener('change', syncSidebar)
+  if (noticeTimer) window.clearInterval(noticeTimer)
 })
 </script>
 
@@ -716,6 +938,87 @@ onBeforeUnmount(() => {
   .app-main {
     padding: 24px 24px 32px;
   }
+}
+
+.notice-badge {
+  display: inline-flex;
+}
+
+.notice-badge :deep(.el-badge__content) {
+  top: 6px;
+  right: 10px;
+}
+
+.notice-panel {
+  margin: -4px;
+}
+
+.notice-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 10px 10px;
+  border-bottom: 1px solid var(--line);
+}
+
+.notice-head strong {
+  color: var(--text-strong);
+  font-size: 13px;
+}
+
+.notice-empty {
+  padding: 28px 0;
+  color: var(--text-subtle);
+  font-size: 12px;
+  text-align: center;
+}
+
+.notice-list {
+  max-height: 380px;
+  overflow-y: auto;
+  padding: 6px 0;
+}
+
+.notice-item {
+  padding: 10px 10px;
+  border-radius: 8px;
+  cursor: pointer;
+  transition: background 0.15s ease;
+}
+
+.notice-item:hover {
+  background: var(--surface-soft, #f8fafc);
+}
+
+.notice-item.unread {
+  background: rgba(20, 184, 166, 0.06);
+}
+
+.notice-item-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 4px;
+}
+
+.notice-time {
+  color: var(--text-subtle);
+  font-family: var(--font-mono);
+  font-size: 10px;
+}
+
+.notice-title {
+  margin: 0 0 2px;
+  color: var(--text-main);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.notice-content {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: 11px;
+  line-height: 1.6;
 }
 
 @media (max-width: 900px) {
