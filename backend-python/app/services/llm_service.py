@@ -304,5 +304,33 @@ class LlmService:
         except Exception:
             return False
 
+    def extract_invoice_fields(self, invoice_text: str) -> dict:
+        """从发票 OCR 文本中抽取结构化字段，供 OCR 路由在正则缺失关键字段时补全。"""
+        prompt = (
+            "请从下列发票文本中提取字段，严格返回 JSON 对象，不要输出额外解释。\n"
+            "字段定义：invoice_no(发票号码,字符串)、invoice_date(开票日期,YYYY-MM-DD)、"
+            "supplier_name(销售方名称)、supplier_tax_no(销售方纳税人识别号)、"
+            "amount(不含税金额,字符串两位小数)、tax_amount(税额,字符串两位小数)、"
+            "total_amount(价税合计,字符串两位小数)、invoice_type(SPECIAL/NORMAL/ELECTRONIC)。\n"
+            "无法确定的字段设为 null，禁止编造。\n\n发票文本：\n" + invoice_text[:6000]
+        )
+        response = self._invoke_with_retry([
+            SystemMessage(content="你是发票信息抽取助手，只输出 JSON。"),
+            HumanMessage(content=prompt),
+        ])
+        text = (response.content or "").strip()
+        if text.startswith("```json"):
+            text = text[7:]
+        if text.startswith("```"):
+            text = text[3:]
+        if text.endswith("```"):
+            text = text[:-3]
+        try:
+            data = json.loads(text.strip())
+            return data if isinstance(data, dict) else {}
+        except json.JSONDecodeError:
+            logger.warning("[OCR-LLM] 返回内容不是合法 JSON")
+            return {}
+
 
 llm_service = LlmService()

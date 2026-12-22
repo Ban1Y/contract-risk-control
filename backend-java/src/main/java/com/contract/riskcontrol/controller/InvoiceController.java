@@ -2,16 +2,22 @@ package com.contract.riskcontrol.controller;
 
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.contract.riskcontrol.dto.InvoiceCreateRequest;
+import com.contract.riskcontrol.dto.InvoiceOcrResult;
 import com.contract.riskcontrol.dto.Result;
 import com.contract.riskcontrol.entity.Invoice;
+import com.contract.riskcontrol.service.InvoiceOcrService;
 import com.contract.riskcontrol.service.InvoiceService;
+import com.contract.riskcontrol.util.UploadValidator;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import org.springframework.beans.BeanUtils;
+import org.springframework.http.MediaType;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.web.multipart.MultipartFile;
 
 import java.util.List;
 
@@ -21,9 +27,21 @@ import java.util.List;
 public class InvoiceController {
 
     private final InvoiceService invoiceService;
+    private final InvoiceOcrService invoiceOcrService;
 
-    public InvoiceController(InvoiceService invoiceService) {
+    public InvoiceController(InvoiceService invoiceService, InvoiceOcrService invoiceOcrService) {
         this.invoiceService = invoiceService;
+        this.invoiceOcrService = invoiceOcrService;
+    }
+
+    @Operation(summary = "发票 OCR 识别", description = "上传发票 PDF 或图片，调用 AI 服务抽取发票号码、日期、金额、税额与销售方信息用于预填表单")
+    @PreAuthorize("hasAnyRole('ADMIN', 'FINANCE')")
+    @PostMapping(value = "/ocr", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    public Result<InvoiceOcrResult> ocrInvoice(
+            @Parameter(description = "发票 PDF/PNG/JPG 文件", schema = @Schema(type = "string", format = "binary"))
+            @RequestPart("file") MultipartFile file) {
+        UploadValidator.validateGeneric(file);
+        return Result.success(invoiceOcrService.recognize(file));
     }
 
     @Operation(summary = "创建发票", description = "录入新发票信息")

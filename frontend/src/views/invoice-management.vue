@@ -7,6 +7,7 @@
         <p class="wb-subtitle">集中管理供应商发票，完成录入、审核与状态追踪，为合同交叉核验提供数据基础。</p>
       </div>
       <div class="wb-actions">
+        <el-button v-if="userStore.canManage" :icon="Upload" @click="openOcrDialog">OCR 识别</el-button>
         <el-button v-if="userStore.canManage" type="primary" @click="openCreateDialog">
           <el-icon class="btn-icon"><Plus /></el-icon>
           新增发票
@@ -278,14 +279,77 @@
         >审核通过</el-button>
       </template>
     </el-dialog>
+
+    <el-dialog v-model="ocrVisible" title="发票 OCR 识别" :width="640" destroy-on-close>
+      <el-upload
+        drag
+        action="#"
+        accept=".pdf,.png,.jpg,.jpeg"
+        :auto-upload="false"
+        :show-file-list="false"
+        :limit="1"
+        :on-change="handleOcrFileChange"
+      >
+        <el-icon class="el-icon--upload"><UploadFilled /></el-icon>
+        <div class="el-upload__text">拖拽发票 PDF / 图片到此处，或 <em>点击选择文件</em></div>
+        <template #tip>
+          <div class="el-upload__tip">支持电子发票 PDF（含文本层）与 PNG/JPG 图片；单个文件不超过 10MB</div>
+        </template>
+      </el-upload>
+
+      <div v-if="ocrFileName" class="ocr-file-row">
+        <span>已选择：{{ ocrFileName }}</span>
+        <el-button type="primary" :loading="ocrLoading" @click="handleOcrRecognize">开始识别</el-button>
+      </div>
+
+      <el-alert v-if="ocrError" :title="ocrError" type="error" :closable="false" show-icon class="ocr-error" />
+
+      <div v-if="ocrResult" class="ocr-result">
+        <div class="ocr-result-head">
+          <strong>识别结果</strong>
+          <span>置信度 {{ ocrResult.confidence ?? 0 }}% · 引擎 {{ ocrResult.engine || '-' }}</span>
+        </div>
+        <el-descriptions :column="2" border size="small">
+          <el-descriptions-item label="发票号码">{{ ocrResult.invoiceNo || '未识别' }}</el-descriptions-item>
+          <el-descriptions-item label="开票日期">{{ ocrResult.invoiceDate || '未识别' }}</el-descriptions-item>
+          <el-descriptions-item label="销售方">{{ ocrResult.supplierName || '未识别' }}</el-descriptions-item>
+          <el-descriptions-item label="销售方税号">{{ ocrResult.supplierTaxNo || '未识别' }}</el-descriptions-item>
+          <el-descriptions-item label="不含税金额">{{ ocrResult.amount ?? '未识别' }}</el-descriptions-item>
+          <el-descriptions-item label="税额">{{ ocrResult.taxAmount ?? '未识别' }}</el-descriptions-item>
+          <el-descriptions-item label="价税合计">{{ ocrResult.totalAmount ?? '未识别' }}</el-descriptions-item>
+          <el-descriptions-item label="发票类型">{{ invoiceTypeLabel(ocrResult.invoiceType || '') || '未识别' }}</el-descriptions-item>
+        </el-descriptions>
+        <el-alert
+          v-if="ocrResult.warnings && ocrResult.warnings.length"
+          :title="ocrResult.warnings.join('；')"
+          type="warning"
+          :closable="false"
+          show-icon
+          class="ocr-warnings"
+        />
+      </div>
+
+      <template #footer>
+        <el-button @click="ocrVisible = false">关闭</el-button>
+        <el-button v-if="ocrResult" type="primary" @click="applyOcrResult">回填到新增表单</el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
 <script setup lang="ts">
 import { ref, reactive, computed, onMounted } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { Plus, Search, Refresh, View, Edit, Delete } from '@element-plus/icons-vue'
-import { getInvoiceList, createInvoice, updateInvoiceStatus, deleteInvoice } from '@/api/invoice'
+import { Plus, Search, Refresh, View, Edit, Delete, Upload, UploadFilled } from '@element-plus/icons-vue'
+import type { UploadFile } from 'element-plus'
+import {
+  getInvoiceList,
+  createInvoice,
+  updateInvoiceStatus,
+  deleteInvoice,
+  ocrInvoice
+} from '@/api/invoice'
+import type { InvoiceOcrResult } from '@/api/invoice'
 import { getActiveContracts } from '@/api/contract'
 import { getActiveSuppliers } from '@/api/supplier'
 import { useUserStore } from '@/stores/user'
@@ -303,6 +367,13 @@ const supplierList = ref<SupplierItem[]>([])
 const dialogVisible = ref(false)
 const dialogMode = ref<'create' | 'view'>('create')
 const isViewMode = computed(() => dialogMode.value === 'view')
+
+const ocrVisible = ref(false)
+const ocrLoading = ref(false)
+const ocrFileName = ref('')
+const ocrFile = ref<File | null>(null)
+const ocrResult = ref<InvoiceOcrResult | null>(null)
+const ocrError = ref('')
 
 const filterForm = reactive({
   invoiceNo: '',
@@ -546,6 +617,72 @@ async function handleReject() {
   }
 }
 
+function openOcrDialog() {
+  ocrFileName.value = ''
+  ocrFile.value = null
+  ocrResult.value = null
+  ocrError.value = ''
+  ocrVisible.value = true
+}
+
+function handleOcrFileChange(uploadFile: UploadFile) {
+  ocrFile.value = uploadFile.raw || null
+  ocrFileName.value = uploadFile.name || ''
+  ocrResult.value = null
+  ocrError.value = ''
+}
+
+async function handleOcrRecognize() {
+  if (!ocrFile.value) {
+    ElMessage.warning('请先选择发票文件')
+    return
+  }
+  ocrLoading.value = true
+  ocrError.value = ''
+  ocrResult.value = null
+  try {
+    ocrResult.value = await ocrInvoice(ocrFile.value)
+    ElMessage.success('发票识别完成，请核对识别结果')
+  } catch (error) {
+    ocrError.value = error instanceof Error ? error.message : '发票识别失败，请稍后重试'
+  } finally {
+    ocrLoading.value = false
+  }
+}
+
+function normalizeOcrInvoiceType(type?: string): string {
+  if (type === 'NORMAL' || type === 'ELECTRONIC' || type === 'SPECIAL') return type
+  return 'SPECIAL'
+}
+
+function applyOcrResult() {
+  const result = ocrResult.value
+  if (!result) return
+
+  ocrVisible.value = false
+  openCreateDialog()
+
+  if (result.invoiceNo) formData.invoiceNo = result.invoiceNo
+  if (result.invoiceDate) formData.invoiceDate = result.invoiceDate
+  if (result.amount !== undefined && result.amount !== null) formData.amount = Number(result.amount)
+  if (result.taxAmount !== undefined && result.taxAmount !== null) formData.taxAmount = Number(result.taxAmount)
+  formData.invoiceType = normalizeOcrInvoiceType(result.invoiceType)
+
+  if (result.supplierName) {
+    const target = result.supplierName
+    const matched = supplierList.value.find(supplier => {
+      const name = supplier.supplierName || ''
+      return name && (name === target || name.includes(target) || target.includes(name))
+    })
+    if (matched) {
+      formData.supplierId = matched.id
+    } else {
+      ElMessage.info(`未匹配到供应商「${target}」，请手动选择供应商`)
+    }
+  }
+  ElMessage.success('已回填识别结果，请核对后创建发票')
+}
+
 async function handleDelete(row: InvoiceItem) {
   try {
     await deleteInvoice(row.id)
@@ -742,6 +879,47 @@ onMounted(() => {
 .invoice-form :deep(.el-select),
 .invoice-form :deep(.el-date-editor) {
   width: 100%;
+}
+
+.ocr-file-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 14px;
+  padding: 10px 14px;
+  color: var(--text-main);
+  font-size: 12px;
+  background: var(--surface-soft, #f8fafc);
+  border: 1px solid var(--line, #e2e8f0);
+  border-radius: 8px;
+}
+
+.ocr-error {
+  margin-top: 14px;
+}
+
+.ocr-result {
+  margin-top: 16px;
+}
+
+.ocr-result-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 10px;
+  color: var(--text-strong);
+  font-size: 13px;
+}
+
+.ocr-result-head span {
+  color: var(--text-subtle);
+  font-family: var(--font-mono);
+  font-size: 11px;
+}
+
+.ocr-warnings {
+  margin-top: 12px;
 }
 
 @media (max-width: 1100px) {

@@ -70,6 +70,30 @@ export function getInvoicesBySupplier(supplierId: number): Promise<InvoiceItem[]
   return request.get(`/api/invoices/supplier/${supplierId}`)
 }
 
+export interface InvoiceOcrResult {
+  invoiceNo?: string
+  invoiceDate?: string
+  supplierName?: string
+  supplierTaxNo?: string
+  amount?: number
+  taxAmount?: number
+  totalAmount?: number
+  invoiceType?: string
+  confidence?: number
+  warnings?: string[]
+  textPreview?: string
+  engine?: string
+}
+
 export function getInvoicesByContract(contractId: number): Promise<InvoiceItem[]> {
   return request.get(`/api/invoices/contract/${contractId}`)
+}
+
+export function ocrInvoice(file: File): Promise<InvoiceOcrResult> {
+  const form = new FormData()
+  form.append('file', file)
+  return request.post('/api/invoices/ocr', form, {
+    headers: { 'Content-Type': 'multipart/form-data' },
+    timeout: 90000
+  })
 }

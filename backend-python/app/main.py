@@ -7,7 +7,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from datetime import datetime
 
 from app.config import settings
-from app.routers import health, pdf_router, risk_router
+from app.routers import health, ocr_router, pdf_router, risk_router
 from app.utils.trace import reset_trace_id, set_trace_id, setup_trace_logging
 
 logging.basicConfig(
@@ -73,6 +73,7 @@ async def log_request_middleware(request: Request, call_next):
 app.include_router(health.router, tags=["Health"])
 app.include_router(risk_router.router)
 app.include_router(pdf_router.router)
+app.include_router(ocr_router.router)
 
 
 @app.get("/")
